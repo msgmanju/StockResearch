@@ -21,57 +21,101 @@ strats = ui.strategies()
 skey = st.selectbox("Strategy", list(strats), format_func=lambda k: strats[k])
 _s = ui.en.load_strategy(skey)
 sr_kind = _s.get("kind") == "support_resistance" and _s.get("sell", "resistance") == "resistance"
-if _s.get("kind") == "support_resistance":
+is_high_drop = _s.get("kind") == "high_drop"
+
+if is_high_drop:
+    st.caption("52W High Drop Buyer: buy stocks when they fall a target percentage (-30% or -40%) below their 52-week high, "
+               "passing debt/equity and revenue growth filters. Idle capital sits in QQQ.")
+elif _s.get("kind") == "support_resistance":
     st.caption("Support Buyer: buy when the day's low touches the support level (known before the open); strongest "
                "support first. " + ("Sell when the high reaches resistance." if sr_kind else
                                     "Sell at the take-profit %, the stop, or the time exit - set below."))
+
+BUCKETS = {
+    "Mega Cap 30": {"universe": "BOTH", "top_n": 30},
+    "NASDAQ 100": {"universe": "NDX", "top_n": None},
+    "S&P 100": {"universe": "SP100", "top_n": None},
+    "S&P 500": {"universe": "SP500", "top_n": None},
+    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": None},
+}
+if _s.get("top_n_mcap") == 30:
+    default_bucket = "Mega Cap 30"
+elif _s.get("universe") == "NDX":
+    default_bucket = "NASDAQ 100"
+elif _s.get("universe") == "SP100":
+    default_bucket = "S&P 100"
+elif _s.get("universe") == "SP500":
+    default_bucket = "S&P 500"
+else:
+    default_bucket = "Mega Cap 30"
+
 with st.form("bt"):
     st.subheader("1. Which stocks to pick from")
     c1, c2, c3 = st.columns(3)
-    uni = c1.radio("Index (members on each day)", list(IDX), format_func=IDX.get,
-                   index=list(IDX).index(_s["universe"]) if _s.get("top_n_mcap") and _s.get("universe") in IDX else 0)
+    bucket_pick = c1.radio("Stock selection bucket", list(BUCKETS),
+                           index=list(BUCKETS).index(default_bucket),
+                           help="Select stocks from Mega Cap 30, NASDAQ 100, S&P 100, or S&P 500")
+    selected_bucket = BUCKETS[bucket_pick]
+    uni = selected_bucket["universe"]
+    default_top_n = selected_bucket["top_n"]
     with c2:
-        use_pe = st.checkbox("Limit P/E", value=bool(_s.get("use_pe_limit", True)))
+        use_pe = st.checkbox("Limit P/E", value=bool(_s.get("use_pe_limit", False if is_high_drop else True)))
         pe_max = st.number_input("Maximum P/E (at the buy price; loss-makers always out)", 1.0, 500.0, 30.0, 1.0)
         hl = st.checkbox("Volatility filter: 52w high / low <= 3", value=True)
     with c3:
         use_de = st.checkbox("Limit debt / equity", value=True)
-        de_max = st.number_input("Maximum debt / equity (negative equity always out)", 0.0, 50.0, float(_s.get("de_max", 1.0)), 0.1)
+        de_max = st.number_input("Maximum debt / equity (negative equity always out)", 0.0, 50.0, float(_s.get("de_max", 0.6 if is_high_drop else 1.0)), 0.1)
         keep_missing = st.checkbox("Keep stocks with no SEC figure for a filter", value=False)
         topn = st.checkbox("Only stocks ranked within the top N (discount; Support Buyer: strongest support)", value=False)
     c1, c2, c3 = st.columns(3)
     with c1:
-        use_top = st.checkbox("Only the largest companies by market cap", value=bool(_s.get("top_n_mcap")),
+        use_top = st.checkbox("Only the largest companies by market cap", value=(default_top_n is not None),
                               help="Market cap on each day = close x shares known before that day (SEC filings). "
                                    "Ranked among the index members that day; share classes (GOOG/GOOGL) count as one.")
-        top_n = st.number_input("How many largest companies (N)", 1, 500, int(_s.get("top_n_mcap") or 30), 1)
+        top_n = st.number_input("How many largest companies (N)", 1, 500, int(default_top_n or 30), 1, disabled=not use_top)
         out_top = st.checkbox("Sell a holding when its company drops out of the top N",
-                              value=bool(_s.get("sell_if_out_of_top", False)),
+                              value=bool(_s.get("sell_if_out_of_top", False)), disabled=not use_top,
                               help="Off = keep it until its normal exit (take-profit, stop, time exit)")
     with c2:
-        use_rg = st.checkbox("Limit revenue growth", value="rev_growth_min" in _s)
-        rg_min = st.number_input("Minimum revenue growth %", -100.0, 1000.0, float(_s.get("rev_growth_min", 10.0)), 5.0)
+        use_rg = st.checkbox("Limit revenue growth", value="rev_growth_min" in _s or is_high_drop)
+        rg_min = st.number_input("Minimum revenue growth %", -100.0, 1000.0, float(_s.get("rev_growth_min", 5.0 if is_high_drop else 10.0)), 5.0)
         rg_basis = st.radio("Measured as", ["ttm", "q"], horizontal=True, format_func=lambda x: {
             "ttm": "12 months vs the 12 before", "q": "latest quarter vs a year earlier"}[x])
     st.caption("Fundamentals come from the latest SEC report filed before the buy day.")
 
     st.subheader("2. Buy and sell rules")
-    c1, c2, c3, c4 = st.columns(4)
-    if sr_kind:
+    if is_high_drop:
+        c1, c2, c3, c4 = st.columns(4)
+        drop_pct = c1.number_input("Drop from 52-week high (%)", 5.0, 90.0, float(_s.get("drop_from_high_pct", 30.0)), 5.0,
+                                   help="Buy when stock drops this % from its 52-week high (e.g. 30% or 40%)")
+        tp = c2.number_input("Take-profit %", 1.0, 1000.0, float(_s.get("take_profit_pct", 20)), 5.0)
+        stop = c3.number_input("Stop-loss %", 1.0, 99.0, float(_s.get("stop_bear_pct", 30)), 1.0)
+        hold = c4.number_input("Time exit after (days)", 1, 3650, int(_s.get("hold_days", 365)), 1)
+        bear = False
+        upside = 5.0
+        sr_target = "daily"
+    elif sr_kind:
+        c1, c2, c3, c4 = st.columns(4)
         upside = c1.number_input("Minimum upside: resistance above support (%)", 0.0, 100.0,
                                  float(ui.en.load_strategy(skey).get("min_upside_pct", 5)), 0.5)
         tp = 20.0
         sr_target = c1.radio("Sell at", ["daily", "fixed", "daily_above_buy"], format_func=lambda x: {
             "daily": "each day's resistance (your rule)", "fixed": "resistance known on the buy day",
             "daily_above_buy": "each day's resistance, only above the buy price"}[x])
+        stop = c2.number_input("Stop-loss %", 1.0, 99.0, 30.0, 1.0)
+        hold = c3.number_input("Time exit after (days)", 1, 3650, 365, 1)
+        bear = c4.checkbox("Use the bear-year stops instead (-18% / -30%)", value=False)
+        drop_pct = 30.0
     else:
+        c1, c2, c3, c4 = st.columns(4)
         tp = c1.number_input("Take-profit %", 1.0, 1000.0, float(_s.get("take_profit_pct", 20)), 5.0,
                              help="e.g. 20, 50 or 100 - sold when the high reaches buy price + this %")
         upside = 5.0
         sr_target = "daily"
-    stop = c2.number_input("Stop-loss %", 1.0, 99.0, 30.0, 1.0)
-    hold = c3.number_input("Time exit after (days)", 1, 3650, 365, 1)
-    bear = c4.checkbox("Use the bear-year stops instead (-18% / -30%)", value=False)
+        stop = c2.number_input("Stop-loss %", 1.0, 99.0, 30.0, 1.0)
+        hold = c3.number_input("Time exit after (days)", 1, 3650, 365, 1)
+        bear = c4.checkbox("Use the bear-year stops instead (-18% / -30%)", value=False)
+        drop_pct = 30.0
     exit_plan, scale = "fixed", {}
     if not sr_kind:
         exit_plan = st.radio("How to sell winners", ["fixed", "scale"], horizontal=True, format_func=lambda x: {
@@ -146,6 +190,7 @@ if go:
                     rank_by=rank_by, near_pct=near, top_n_mcap=int(top_n) if use_top else 0,
                     sell_if_out_of_top=out_top, rev_growth_min=rg_min if use_rg else None, rev_growth_basis=rg_basis,
                     cash_in_qqq=idle_pick in ("qqq", "qqq_sgov"), sell_all_below_200=sell_all, exit_plan=exit_plan,
+                    drop_from_high_pct=drop_pct if is_high_drop else None,
                     **scale,
                     idle_switch={"qqq_sgov": "sgov_below_200", "sgov": "sgov_always"}.get(idle_pick, "none"))
     bar = st.progress(0.0, "running...")

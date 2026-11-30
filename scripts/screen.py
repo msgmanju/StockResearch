@@ -26,13 +26,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Screen index members against a strategy's buy price")
     ap.add_argument("date")
     ap.add_argument("--tol", type=float, default=5.0, help="+/- percent around the buy price (default 5)")
-    ap.add_argument("--strategy", default="dip_buyer", help="dip_buyer, support_buyer or bigcap_dip_buyer")
+    ap.add_argument("--strategy", default="dip_buyer", help="dip_buyer, support_buyer, bigcap_dip_buyer or high_drop_buyer")
     ap.add_argument("--universe", default=None, help="NDX, SP500, SP100, BOTH (NDX+SP500) or NDX+SP100 (default: the strategy's)")
+    ap.add_argument("--drop-pct", type=float, default=None, help="high_drop_buyer: target drop from 52w high (%%)")
+    ap.add_argument("--largest", type=int, default=None, help="limit to N largest companies by market cap")
     ap.add_argument("--check", action="store_true", help="run the trade check on every stock in range")
     ap.add_argument("--tp", type=float, default=None, help="take-profit percent for --check (default: strategy)")
     a = ap.parse_args(argv)
     tcon, fcon = connect(TECH_DB, read_only=True), connect(FUND_DB, read_only=True)
-    info, df = en.screen(a.date, a.strategy, a.tol, a.universe, tcon, fcon)
+    overrides = {}
+    if a.drop_pct is not None:
+        overrides["drop_from_high_pct"] = a.drop_pct
+    if a.largest is not None:
+        overrides["top_n_mcap"] = a.largest
+    info, df = en.screen(a.date, a.strategy, a.tol, a.universe, tcon, fcon, **overrides)
     reg = info["regime"]
     print(f"{info['strategy']}  |  {info['date']} (asked {info['asked_date']})  |  {info['universe']}: "
           f"{info['members']} members  |  +/- {a.tol}%")

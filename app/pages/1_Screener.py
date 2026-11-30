@@ -18,42 +18,63 @@ live = False
 
 # 1-Click Strategy Presets
 PRESETS = [
+    "52W High Drop (-30% to -40%)",
     "Default: Top 30 Big-Cap Dips",
     "All S&P 500 Dips",
     "Support Touches",
     "Custom Setup"
 ]
-preset = st.segmented_control("Strategy preset", PRESETS, default="Default: Top 30 Big-Cap Dips")
+preset = st.segmented_control("Strategy preset", PRESETS, default="52W High Drop (-30% to -40%)")
+
+BUCKET_CHOICES = {
+    "Mega Cap 30": {"universe": "BOTH", "top_n": 30},
+    "NASDAQ 100": {"universe": "NDX", "top_n": None},
+    "S&P 100": {"universe": "SP100", "top_n": None},
+    "S&P 500": {"universe": "SP500", "top_n": None},
+    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": None},
+}
 
 # Default values based on selected preset
-if preset == "Default: Top 30 Big-Cap Dips":
-    default_strat_idx = list(strats).index("bigcap_dip_buyer") if "bigcap_dip_buyer" in strats else 0
-    default_uni_idx = list(IDX).index("(strategy default)") if "(strategy default)" in IDX else 0
+if preset == "52W High Drop (-30% to -40%)":
+    default_strat_idx = list(strats).index("high_drop_buyer") if "high_drop_buyer" in strats else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("Mega Cap 30")
     default_de = True
     default_de_val = 0.6
     default_rg = True
     default_rg_val = 5.0
+    default_drop_pct = 30.0
+elif preset == "Default: Top 30 Big-Cap Dips":
+    default_strat_idx = list(strats).index("bigcap_dip_buyer") if "bigcap_dip_buyer" in strats else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("Mega Cap 30")
+    default_de = True
+    default_de_val = 0.6
+    default_rg = True
+    default_rg_val = 5.0
+    default_drop_pct = 30.0
 elif preset == "All S&P 500 Dips":
     default_strat_idx = list(strats).index("dip_buyer") if "dip_buyer" in strats else 0
-    default_uni_idx = list(IDX).index("SP500") if "SP500" in IDX else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("S&P 500")
     default_de = False
     default_de_val = 1.0
     default_rg = False
     default_rg_val = 10.0
+    default_drop_pct = 30.0
 elif preset == "Support Touches":
     default_strat_idx = list(strats).index("support_buyer") if "support_buyer" in strats else 0
-    default_uni_idx = list(IDX).index("(strategy default)") if "(strategy default)" in IDX else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("NASDAQ 100")
     default_de = False
     default_de_val = 1.0
     default_rg = False
     default_rg_val = 10.0
+    default_drop_pct = 30.0
 else:
     default_strat_idx = 0
-    default_uni_idx = 0
+    default_bucket_idx = 0
     default_de = False
     default_de_val = 1.0
     default_rg = False
     default_rg_val = 15.0
+    default_drop_pct = 30.0
 
 if today_live:
     l1, l2 = st.columns([3, 1])
@@ -86,9 +107,20 @@ with c2:
         day = st.date_input("Date", value=ui.last_session(), min_value=ui.first_session(),
                             max_value=ui.last_session(), disabled=live, help="Off while 'Live' is on")
 tol = c3.slider("Tolerance around the buy price (+/- %)", 0.5, 20.0, 5.0, 0.5)
-uni = c4.selectbox("Index (members that day)", list(IDX), index=default_uni_idx, format_func=IDX.get)
-if not uni.startswith("(") and not ui.check_index_built(uni):
+bucket_pick = c4.selectbox("Stock bucket", list(BUCKET_CHOICES), index=default_bucket_idx,
+                           help="Mega Cap 30, NASDAQ 100, S&P 100, S&P 500, or All")
+selected_bucket = BUCKET_CHOICES[bucket_pick]
+universe = selected_bucket["universe"]
+top_n_mcap = selected_bucket["top_n"]
+if not ui.check_index_built(universe):
     st.stop()
+
+is_high_drop = (key == "high_drop_buyer") or (ui.en.load_strategy(key).get("kind") == "high_drop")
+if is_high_drop:
+    drop_pct = st.slider("Target drop from 52-week high (%)", 10.0, 70.0, default_drop_pct, 5.0,
+                         help="Target price drop below the 52-week high (e.g. 30% or 40%)")
+else:
+    drop_pct = 30.0
 
 with st.expander("Filter constraints & options (Debt/Equity, Revenue Growth, PEG)", expanded=(preset == "Custom Setup")):
     f1, f2, f3, f4 = st.columns(4)
@@ -117,6 +149,7 @@ with st.expander("Filter constraints & options (Debt/Equity, Revenue Growth, PEG
                              float(ui.en.load_strategy(key).get("take_profit_pct", 20)), 5.0, disabled=not check)
 
 SORTS = {"market_cap": "Market cap (largest first)", "pct_from_buy": "% from buy price (lowest first)",
+         "pct_from_52w_high": "Drop from 52w high (deepest first)",
          "rev_growth": "Revenue growth (highest first)", "peg": "PEG (lowest first)", "peak": "Peak in next year vs buy (highest first)",
          "discount_rank": "Strategy rank"}
 sort_by = st.selectbox("Sort results by", list(SORTS), format_func=SORTS.get)
@@ -155,7 +188,6 @@ with st.expander("Market at a glance - QQQ vs its 200-day average and the major 
                "dividends. 200-day average = average of the last 200 stored closes"
                + (" - compared with the live price." if mq else f" up to {day}."))
 
-universe = None if uni.startswith("(") else uni
 if live:
     from src.strategy import live as lv
     u = (universe or ui.en.load_strategy(key)["universe"]).upper()
@@ -163,7 +195,8 @@ if live:
     q = ui.live_quotes(tuple(sorted(set(members) | {"QQQ"})))
     lev = ui.next_levels(tuple(sorted(members)), ui.last_session()) \
         if ui.en.load_strategy(key).get("kind") == "support_resistance" else None
-    info, df = lv.screen(key, tol, universe, ui.tech(), ui.fund(), quotes_=q, day=today_live, levels=lev)
+    info, df = lv.screen(key, tol, universe, ui.tech(), ui.fund(), quotes_=q, day=today_live, levels=lev,
+                         drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
     qt = info.get("quote_time")
     if qt is None or pd.isna(qt):
         st.warning("Yahoo has no prices for today yet (before the open, or Yahoo not reachable). "
@@ -185,13 +218,14 @@ elif use_range:
     if not days:
         st.warning("No trading days in that range.")
         st.stop()
-    ck = (key, tol, universe, d_from, d_to, ui.last_session())
+    ck = (key, tol, universe, top_n_mcap, drop_pct, d_from, d_to, ui.last_session())
     cache = st.session_state.setdefault("screen_range_cache", {})
     if ck not in cache:
         bar = st.progress(0.0, text=f"Screening {len(days)} trading days ...")
         parts, inf = [], None
         for i, d in enumerate(days):
-            inf, x = ui.en.screen(d, key, tol, universe, ui.tech(), ui.fund())
+            inf, x = ui.en.screen(d, key, tol, universe, ui.tech(), ui.fund(),
+                                  drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
             if len(x):
                 x = x[x["in_range"]].copy()
                 x.insert(0, "date", d)
@@ -205,7 +239,8 @@ elif use_range:
     info, df = cache[ck]
     info = {**info, "asked_date": days[0], "date": days[-1], "range_days": len(days)}
 else:
-    info, df = ui.en.screen(day, key, tol, universe, ui.tech(), ui.fund())
+    info, df = ui.en.screen(day, key, tol, universe, ui.tech(), ui.fund(),
+                            drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
 if use_range:
     st.caption(f"{info['strategy']} | {info['universe']} members on each day | {info['range_days']} trading days "
                f"from {info['asked_date']} to {info['date']} | stop in the 'regime' column (QQQ regime of each day)")
@@ -235,6 +270,7 @@ if use_rg:
 
 def sort_rows(d):
     col, asc = {"market_cap": ("market_cap", False), "pct_from_buy": ("pct_from_buy", True),
+                "pct_from_52w_high": ("pct_from_52w_high", True),
                 "rev_growth": (rg_col, False), "peg": (f"peg_{peg_yrs}y", True), "peak": ("peak_after_pct", False),
                 "discount_rank": ("discount_rank", True)}[sort_by]
     return d.sort_values([col, "ticker"], ascending=[asc, True], na_position="last", kind="mergesort")
@@ -276,7 +312,7 @@ if check and len(inr):
 sr_kind = ui.en.load_strategy(key).get("kind") == "support_resistance"
 top_kind = bool(ui.en.load_strategy(key).get("top_n_mcap"))
 view = inr.reindex(columns=(["date", "ticker", "days_hit", "regime"] if use_range else ["ticker"])
-                   + (["mcap_rank"] if top_kind else []) + ["market_cap", "close", "buy_price", "pct_from_buy", "peak_after", "peak_after_pct",
+                   + (["mcap_rank"] if top_kind else []) + ["market_cap", "close", "pct_from_52w_high", "buy_price", "pct_from_buy", "peak_after", "peak_after_pct",
                             "peak_after_date", "low_touched_buy", "hl_ratio",
                             "passes_hl_filter", "discount_rank", "top_n", "support", "resistance"]
                    + (["near_52w_pct", "near_which", "support_touches", "upside_pct"] if sr_kind else []) + ["pe_ttm", f"peg_{peg_yrs}y", f"eps_growth_{peg_yrs}y",
@@ -319,6 +355,8 @@ st.dataframe(view, hide_index=True, width="stretch", column_config={
     "days_hit": st.column_config.NumberColumn("days in range", format="%d",
                                               help="number of days in the date range it qualified (with the filters)"),
     "pct_from_buy": st.column_config.NumberColumn("% from buy", format="%.1f%%"),
+    "pct_from_52w_high": st.column_config.NumberColumn("vs 52w high", format="%+.1f%%",
+                                                       help="Current price vs 52-week high"),
     "close": st.column_config.NumberColumn(format="%.2f"),
     "buy_price": st.column_config.NumberColumn("buy price", format="%.2f"),
     "peak_after": st.column_config.NumberColumn("peak in next year", format="%.2f",

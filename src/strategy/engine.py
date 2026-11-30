@@ -99,10 +99,12 @@ def fundamentals_known(fcon, tickers, day):
 
 
 # ------------------------------------------------------------------ screener
-def screen(day, strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fcon=None, regime_method=None):
+def screen(day, strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fcon=None, regime_method=None, **overrides):
     """All index members on `day` with the strategy's values; `in_range` = close within +/- tol_pct
     of the buy price. Returns (info dict, DataFrame sorted by % from buy price)."""
     s = load_strategy(strategy)
+    if overrides:
+        s.update({k: v for k, v in overrides.items() if v is not None})
     own = tcon is None
     tcon = tcon or connect(TECH_DB, read_only=True)
     fcon = fcon or connect(FUND_DB, read_only=True)
@@ -138,6 +140,7 @@ def derive(df, s, reg, tol_pct, tcon, fcon, day):
     (shared by the screener and the live screen, src/strategy/live.py)."""
     df["hl_ratio"] = df["high_52w"] / df["low_52w"]
     df["passes_hl_filter"] = df["hl_ratio"] <= s["hl_max"]
+    df["pct_from_52w_high"] = (df["close"] / df["high_52w"] - 1.0) * 100.0
     if s.get("kind") == "support_resistance":     # strategy 2: buy at support, target = resistance
         df["buy_price"] = df["support"]
         df["upside_pct"] = (df["resistance"] / df["support"] - 1) * 100
@@ -154,6 +157,11 @@ def derive(df, s, reg, tol_pct, tcon, fcon, day):
             ok &= df["near_52w_pct"] <= s["near_pct"]
         if s.get("sell", "resistance") == "resistance":
             ok &= df["upside_pct"] >= s.get("min_upside_pct", 0)
+    elif s.get("kind") == "high_drop":           # strategy 4: buy when fallen X% from 52-week high
+        drop_pct = float(s.get("drop_from_high_pct", 30.0))
+        df["buy_price"] = df["high_52w"] * (1.0 - drop_pct / 100.0)
+        df["discount_score"] = df["close"] / df["high_52w"]
+        ok = df["passes_hl_filter"] & df["buy_price"].notna()
     else:
         df["buy_price"] = s["buy_low_weight"] * df["low_52w"] + s["buy_avg_weight"] * df["avg_close_52w"]
         df["discount_score"] = df["low_52w"] / df["buy_price"]

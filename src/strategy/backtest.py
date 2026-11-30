@@ -98,6 +98,7 @@ class Settings:
     scale2_pct: float = 30.0          # scale: second step, % above the buy price
     scale2_sell: float = 50.0         # scale: % of the shares sold at the second step (the rest: trailing stop)
     trail_pct: float = 10.0           # scale: trailing stop, % below the highest high since the second step
+    drop_from_high_pct: float | None = None  # high_drop strategy: drop from 52-week high (%)
     s: dict = field(default_factory=dict)
 
 
@@ -159,6 +160,13 @@ def load_data(con, st, fcon=None):
             elig &= d["near_52w_pct"] <= near
         if sells_at_resistance(s):
             elig &= d["resistance"].notna() & (d["upside"] * 100 >= st.min_upside_pct)
+        if st.top_n_mcap:
+            elig &= d["mcap_rank"] <= st.top_n_mcap
+    elif s.get("kind") == "high_drop":
+        drop_pct = st.drop_from_high_pct if st.drop_from_high_pct is not None else s.get("drop_from_high_pct", 30.0)
+        d["buy_price"] = d["high_52w"] * (1.0 - drop_pct / 100.0)
+        d["discount"] = d["low"] / d["high_52w"]   # deepest discount / fall from 52w high ranked first
+        elig = d["member"] & d["buy_price"].notna() & ((d["hl_ratio"] <= s["hl_max"]) | (not st.hl_filter))
         if st.top_n_mcap:
             elig &= d["mcap_rank"] <= st.top_n_mcap
     else:
@@ -230,6 +238,8 @@ def run_backtest(con, st: Settings, progress=None, fcon=None):
     if st.top_n_mcap is None:                          # strategy defaults (only [bigcap_dip_buyer] sets them)
         st.top_n_mcap = st.s.get("top_n_mcap") or None
     st.top_n_mcap = int(st.top_n_mcap) if st.top_n_mcap else None
+    if st.drop_from_high_pct is None:
+        st.drop_from_high_pct = float(st.s.get("drop_from_high_pct", 30.0))
     if st.cash_in_qqq is None:
         st.cash_in_qqq = bool(st.s.get("cash_in_qqq", False))
     if st.idle_switch is None:

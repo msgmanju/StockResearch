@@ -18,6 +18,8 @@ IDX = ui.mb.UNIVERSES
 RUN_COLS = {"run": False, "name": "", "strategy": "dip_buyer", "take_profit_pct": 20.0, "positions": None,
             "top_n": None, "qqq_cash": "", "sell_all_200": False, "de_max_row": None, "rev_growth_min": None, "rank_by": "", "near_pct": None}
 DEFAULT_RUNS = pd.DataFrame([{**RUN_COLS, **r} for r in [
+    {"run": True, "name": "52W High Drop (-30%), 10 stocks, D/E 0.6, growth 5%, +20%, cash in QQQ",
+     "strategy": "high_drop_buyer", "positions": 10.0, "de_max_row": 0.6, "rev_growth_min": 5.0},
     {"run": True, "name": "FINAL: Big-Cap, 30 largest (S&P 500 + NASDAQ-100), 10 stocks, D/E 0.6, growth 5%, +20%",
      "strategy": "bigcap_dip_buyer", "positions": 10.0, "de_max_row": 0.6, "rev_growth_min": 5.0},
     {"run": True, "name": "Dip Buyer, +20% target", "strategy": "dip_buyer"},

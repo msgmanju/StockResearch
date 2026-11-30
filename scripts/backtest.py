@@ -42,6 +42,8 @@ def main(argv=None):
                     help="scale out instead of one take-profit, e.g. --scale 15 25 30 50 10 = sell 25%% at +15%% "
                          "(stop -> buy price), 50%% at +30%%, rest with a 10%% trailing stop")
     ap.add_argument("--rev-growth", type=float, default=None, help="buy only if revenue growth (%%) is at least this")
+    ap.add_argument("--drop-pct", type=float, default=None,
+                    help="high_drop strategy: drop from 52-week high (%%), e.g. 30 or 40 (default: 30)")
     ap.add_argument("--rev-basis", choices=["ttm", "q"], default="ttm",
                     help="revenue growth: ttm = 12 months vs the 12 before, q = latest quarter vs a year earlier")
     ap.add_argument("--min-upside", type=float, default=5.0, help="Support Buyer: resistance at least this %% above support")
@@ -86,6 +88,7 @@ def main(argv=None):
                     else a.idle in ("qqq", "qqq-sgov"),
                     idle_switch=None if a.idle is None else {"qqq-sgov": "sgov_below_200", "sgov": "sgov_always"}.get(a.idle, "none"),
                     rev_growth_min=a.rev_growth, sell_all_below_200=a.sell_all_below_200,
+                    drop_from_high_pct=a.drop_pct,
                     **({"exit_plan": "scale", "scale1_pct": a.scale[0], "scale1_sell": a.scale[1],
                         "scale2_pct": a.scale[2], "scale2_sell": a.scale[3], "trail_pct": a.scale[4]} if a.scale else {}),
                     rev_growth_basis=a.rev_basis)

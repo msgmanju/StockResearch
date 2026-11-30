@@ -13,7 +13,9 @@ with st.sidebar:
     ticker = st.selectbox("Stock", tickers, index=tickers.index("COST") if "COST" in tickers else 0)
     end = st.date_input("To", value=ui.last_session(), max_value=ui.last_session())
     start = st.date_input("From", value=end - dt.timedelta(days=730))
-    s = ui.en.load_strategy("dip_buyer")
+    strats = ui.strategies()
+    skey = st.selectbox("Strategy overlay", list(strats), format_func=lambda k: strats[k])
+    s = ui.en.load_strategy(skey)
 
 px = ui.tech().execute("""
     SELECT p.date, p.close, p.high, p.low, t.low_52w, t.high_52w, t.avg_close_52w, sr.support, sr.resistance
@@ -23,7 +25,13 @@ px = ui.tech().execute("""
 if px.empty:
     st.warning("No prices in that range.")
     st.stop()
-px["buy price"] = s["buy_low_weight"] * px["low_52w"] + s["buy_avg_weight"] * px["avg_close_52w"]
+if s.get("kind") == "high_drop":
+    drop_pct = float(s.get("drop_from_high_pct", 30.0))
+    px["buy price"] = px["high_52w"] * (1.0 - drop_pct / 100.0)
+elif s.get("kind") == "support_resistance":
+    px["buy price"] = px["support"]
+else:
+    px["buy price"] = s["buy_low_weight"] * px["low_52w"] + s["buy_avg_weight"] * px["avg_close_52w"]
 px["date"] = pd.to_datetime(px["date"])
 mem = ui.tech().execute("SELECT index_name, company, start_date, end_date FROM index_membership WHERE ticker = ?",
                         [ticker]).df()
@@ -35,7 +43,7 @@ c = st.columns(5)
 with c[0].container(border=True):
     st.metric("Latest close", f"${last['close']:.2f}", str(last["date"].date()))
 with c[1].container(border=True):
-    st.metric("Buy price (v3)", f"${last['buy price']:.2f}" if pd.notna(last["buy price"]) else "-",
+    st.metric("Buy price", f"${last['buy price']:.2f}" if pd.notna(last["buy price"]) else "-",
               ui.pct((last["close"] / last["buy price"] - 1) * 100) + " from buy" if pd.notna(last["buy price"]) else None)
 with c[2].container(border=True):
     st.metric("52w low / high", f"${last['low_52w']:.2f} / ${last['high_52w']:.2f}" if pd.notna(last["low_52w"]) else "-")

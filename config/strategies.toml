@@ -86,3 +86,28 @@ idle_switch = "none"
 de_max = 0.6
 rev_growth_min = 5.0
 use_pe_limit = false
+
+[high_drop_buyer]
+# Strategy 4 (Nov 2026): Buy stocks that fall a specific percentage (-30% or -40%) from their 52-week high.
+name = "52W High Drop Buyer - buy stocks down 30-40% from 52w high, idle cash in QQQ"
+kind = "high_drop"
+universe = "BOTH"                # S&P 500 + NASDAQ-100 (supports Mega Cap 30, NDX, SP100, SP500)
+drop_from_high_pct = 30.0        # Default drop from 52-week high (%)
+hl_max = 3.0                     # Volatility filter: 52w high / 52w low <= 3.0
+max_positions = 10               # 10 positions
+take_profit_pct = 20.0           # +20% take profit
+stop_normal_pct = 18.0
+stop_bear_pct = 30.0
+bear_drawdown_pct = 12.0
+regime_ticker = "QQQ"
+regime_method = "years"
+bear_years = [2018, 2020, 2022, 2025, 2026]
+hold_days = 365                  # 1-year time exit
+crash_ratio = 0.55
+top_n_mcap = 30                  # Mega-Cap 30 default (switchable in UI to full index)
+cash_in_qqq = true               # Spare cash sits in QQQ
+sell_if_out_of_top = false
+idle_switch = "none"
+de_max = 0.6                     # Debt / equity limit (<= 0.6)
+rev_growth_min = 5.0             # Revenue growth limit (>= 5.0%)
+use_pe_limit = false
