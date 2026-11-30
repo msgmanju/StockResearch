@@ -58,8 +58,15 @@ with c2:
             st.caption("Live is off while a date range is used.")
             live = False
     else:
-        day = st.date_input("Date", value=ui.last_session(), min_value=ui.first_session(),
-                            max_value=ui.last_session(), disabled=live, help="Off while 'Live' is on")
+        latest = ui.last_session()
+        if "_last_seen_db_session" not in st.session_state or st.session_state["_last_seen_db_session"] != latest:
+            st.session_state["_last_seen_db_session"] = latest
+            st.session_state["screener_date_input"] = latest
+        elif "screener_date_input" not in st.session_state:
+            st.session_state["screener_date_input"] = latest
+
+        day = st.date_input("Date", key="screener_date_input", min_value=ui.first_session(),
+                            max_value=latest, disabled=live, help="Off while 'Live' is on")
 tol = c3.slider("Tolerance around the buy price (+/- %)", 0.5, 20.0, 5.0, 0.5)
 
 default_bucket = "Mega Cap 30" if strat_cfg.get("top_n_mcap") == 30 else ("NASDAQ 100" if strat_cfg.get("universe") == "NDX" else "S&P 500")
