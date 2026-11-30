@@ -125,6 +125,24 @@ def screen(day, strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fco
         LEFT JOIN technicals_daily t ON t.ticker = p.ticker AND t.date = p.date
         LEFT JOIN sr_daily s ON s.ticker = p.ticker AND s.date = p.date
         WHERE p.date = ? AND p.ticker IN ({q})""", [day] + members).df()
+    
+    # 2-year window (504 trading days) prior to day
+    y2 = tcon.execute(f"""
+        SELECT ticker,
+               MIN(low) as low_2y,
+               MAX(high) as high_2y,
+               AVG(close) as avg_close_2y
+        FROM (
+            SELECT ticker, low, high, close,
+                   ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) as rn
+            FROM prices_daily
+            WHERE date < ? AND ticker IN ({q})
+        )
+        WHERE rn <= 504
+        GROUP BY ticker
+    """, [day] + members).df()
+    df = df.merge(y2, on="ticker", how="left")
+
     missing = sorted(set(members) - set(df["ticker"]))
     info["no_price_that_day"] = missing
     df = derive(df, s, reg, tol_pct, tcon, fcon, day)
@@ -136,18 +154,33 @@ def screen(day, strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fco
 
 
 def derive(df, s, reg, tol_pct, tcon, fcon, day):
-    """Strategy columns from the day's open/high/low/close and the 52-week values known before the day
+    """Strategy columns from the day's open/high/low/close and the 52-week / 2-year values known before the day
     (shared by the screener and the live screen, src/strategy/live.py)."""
-    df["hl_ratio"] = df["high_52w"] / df["low_52w"]
+    lookback = s.get("lookback", "52w")
+    use_2y = str(lookback).lower() in ("2y", "2years", "104w", "2")
+    high_ref = df["high_2y"] if (use_2y and "high_2y" in df.columns and df["high_2y"].notna().any()) else df["high_52w"]
+    low_ref = df["low_2y"] if (use_2y and "low_2y" in df.columns and df["low_2y"].notna().any()) else df["low_52w"]
+    avg_ref = df["avg_close_2y"] if (use_2y and "avg_close_2y" in df.columns and df["avg_close_2y"].notna().any()) else df["avg_close_52w"]
+
+    df["hl_ratio"] = high_ref / low_ref
     df["passes_hl_filter"] = df["hl_ratio"] <= s["hl_max"]
     df["pct_from_52w_high"] = (df["close"] / df["high_52w"] - 1.0) * 100.0
+    if "high_2y" in df.columns:
+        df["pct_from_2y_high"] = (df["close"] / df["high_2y"] - 1.0) * 100.0
+    df["pct_from_52w_low"] = (df["close"] / df["low_52w"] - 1.0) * 100.0
+    if "low_2y" in df.columns:
+        df["pct_from_2y_low"] = (df["close"] / df["low_2y"] - 1.0) * 100.0
+    df["pct_from_peak"] = (df["close"] / high_ref - 1.0) * 100.0
+    df["peak_price"] = high_ref
+    df["floor_price"] = low_ref
+
     if s.get("kind") == "support_resistance":     # strategy 2: buy at support, target = resistance
         df["buy_price"] = df["support"]
         df["upside_pct"] = (df["resistance"] / df["support"] - 1) * 100
         from src.strategy.backtest import near_52w_pct
-        df["near_52w_pct"] = near_52w_pct(df["support"], df["low_52w"], df["avg_close_52w"])
-        df["near_which"] = np.where((df["support"] / df["low_52w"] - 1).abs()
-                                    <= (df["support"] / df["avg_close_52w"] - 1).abs(), "52w low", "52w avg")
+        df["near_52w_pct"] = near_52w_pct(df["support"], low_ref, avg_ref)
+        df["near_which"] = np.where((df["support"] / low_ref - 1).abs()
+                                    <= (df["support"] / avg_ref - 1).abs(), "low", "avg")
         if s.get("rank_by", "touches") == "near_52w":
             df["discount_score"] = df["near_52w_pct"] - df["support_touches"].fillna(0) / 1000
         else:
@@ -157,14 +190,14 @@ def derive(df, s, reg, tol_pct, tcon, fcon, day):
             ok &= df["near_52w_pct"] <= s["near_pct"]
         if s.get("sell", "resistance") == "resistance":
             ok &= df["upside_pct"] >= s.get("min_upside_pct", 0)
-    elif s.get("kind") == "high_drop":           # strategy 4: buy when fallen X% from 52-week high
+    elif s.get("kind") == "high_drop":           # strategy 4: buy when fallen X% from peak (52w or 2y)
         drop_pct = float(s.get("drop_from_high_pct", 30.0))
-        df["buy_price"] = df["high_52w"] * (1.0 - drop_pct / 100.0)
-        df["discount_score"] = df["close"] / df["high_52w"]
+        df["buy_price"] = high_ref * (1.0 - drop_pct / 100.0)
+        df["discount_score"] = df["close"] / high_ref
         ok = df["passes_hl_filter"] & df["buy_price"].notna()
     else:
-        df["buy_price"] = s["buy_low_weight"] * df["low_52w"] + s["buy_avg_weight"] * df["avg_close_52w"]
-        df["discount_score"] = df["low_52w"] / df["buy_price"]
+        df["buy_price"] = s["buy_low_weight"] * low_ref + s["buy_avg_weight"] * avg_ref
+        df["discount_score"] = low_ref / df["buy_price"]
         ok = df["passes_hl_filter"] & df["discount_score"].notna()
     if s.get("top_n_mcap"):                       # strategy 3: only the N largest companies (point in time)
         from src.calculate import market_cap_history as mh

@@ -32,7 +32,7 @@ if today_live:
     if l2.button("Refresh prices", disabled=not live):
         ui.live_quotes.clear()
 
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5 = st.columns(5)
 default_strat_idx = list(strats).index("high_drop_buyer") if "high_drop_buyer" in strats else 0
 key = c1.selectbox("Strategy", list(strats), index=default_strat_idx, format_func=lambda k: strats[k])
 
@@ -73,9 +73,14 @@ top_n_mcap = selected_bucket["top_n"]
 if not ui.check_index_built(universe):
     st.stop()
 
+LOOKBACKS = {"52w": "1 Year (52-week)", "2y": "2 Years (104-week)"}
+lookback_pick = c5.selectbox("Lookback period", list(LOOKBACKS), format_func=LOOKBACKS.get,
+                             help="Calculate high & low channel over 1 Year (252 sessions) or 2 Years (504 sessions)")
+lookback_label = "52-week" if lookback_pick == "52w" else "2-year"
+
 if is_high_drop:
-    drop_pct = st.slider("Target drop from 52-week high (%)", 10.0, 70.0, float(strat_cfg.get("drop_from_high_pct", 30.0)), 5.0,
-                         help="Target price drop below the 52-week high (e.g. 30% or 40%)")
+    drop_pct = st.slider(f"Target drop from {lookback_label} high (%)", 10.0, 70.0, float(strat_cfg.get("drop_from_high_pct", 30.0)), 5.0,
+                         help=f"Target price drop below the {lookback_label} high (e.g. 30% or 40%)")
 else:
     drop_pct = float(strat_cfg.get("drop_from_high_pct", 30.0))
 
@@ -111,7 +116,10 @@ with st.expander("Filter constraints & options (Debt/Equity, Revenue Growth, PEG
                              float(ui.en.load_strategy(key).get("take_profit_pct", 20)), 5.0, disabled=not check)
 
 SORTS = {"market_cap": "Market cap (largest first)", "pct_from_buy": "% from buy price (lowest first)",
+         "pct_from_peak": f"Drop from {lookback_label} high (deepest first)",
          "pct_from_52w_high": "Drop from 52w high (deepest first)",
+         "pct_from_2y_high": "Drop from 2y high (deepest first)",
+         "pct_from_2y_low": "Distance from 2y low (lowest first)",
          "rev_growth": "Revenue growth (highest first)", "peg": "PEG (lowest first)", "peak": "Peak in next year vs buy (highest first)",
          "discount_rank": "Strategy rank"}
 sort_by = st.selectbox("Sort results by", list(SORTS), format_func=SORTS.get)
@@ -158,7 +166,7 @@ if live:
     lev = ui.next_levels(tuple(sorted(members)), ui.last_session()) \
         if ui.en.load_strategy(key).get("kind") == "support_resistance" else None
     info, df = lv.screen(key, tol, universe, ui.tech(), ui.fund(), quotes_=q, day=today_live, levels=lev,
-                         drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
+                         drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap, lookback=lookback_pick)
     qt = info.get("quote_time")
     if qt is None or pd.isna(qt):
         st.warning("Yahoo has no prices for today yet (before the open, or Yahoo not reachable). "
@@ -180,14 +188,14 @@ elif use_range:
     if not days:
         st.warning("No trading days in that range.")
         st.stop()
-    ck = (key, tol, universe, top_n_mcap, drop_pct, d_from, d_to, ui.last_session())
+    ck = (key, tol, universe, top_n_mcap, drop_pct, lookback_pick, d_from, d_to, ui.last_session())
     cache = st.session_state.setdefault("screen_range_cache", {})
     if ck not in cache:
         bar = st.progress(0.0, text=f"Screening {len(days)} trading days ...")
         parts, inf = [], None
         for i, d in enumerate(days):
             inf, x = ui.en.screen(d, key, tol, universe, ui.tech(), ui.fund(),
-                                  drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
+                                  drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap, lookback=lookback_pick)
             if len(x):
                 x = x[x["in_range"]].copy()
                 x.insert(0, "date", d)
@@ -202,7 +210,7 @@ elif use_range:
     info = {**info, "asked_date": days[0], "date": days[-1], "range_days": len(days)}
 else:
     info, df = ui.en.screen(day, key, tol, universe, ui.tech(), ui.fund(),
-                            drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap)
+                            drop_from_high_pct=drop_pct, top_n_mcap=top_n_mcap, lookback=lookback_pick)
 if use_range:
     st.caption(f"{info['strategy']} | {info['universe']} members on each day | {info['range_days']} trading days "
                f"from {info['asked_date']} to {info['date']} | stop in the 'regime' column (QQQ regime of each day)")
@@ -232,10 +240,14 @@ if use_rg:
 
 def sort_rows(d):
     col, asc = {"market_cap": ("market_cap", False), "pct_from_buy": ("pct_from_buy", True),
+                "pct_from_peak": ("pct_from_peak", True),
                 "pct_from_52w_high": ("pct_from_52w_high", True),
+                "pct_from_2y_high": ("pct_from_2y_high", True),
+                "pct_from_2y_low": ("pct_from_2y_low", True),
                 "rev_growth": (rg_col, False), "peg": (f"peg_{peg_yrs}y", True), "peak": ("peak_after_pct", False),
                 "discount_rank": ("discount_rank", True)}[sort_by]
-    return d.sort_values([col, "ticker"], ascending=[asc, True], na_position="last", kind="mergesort")
+    c_sort = col if col in d.columns else "market_cap"
+    return d.sort_values([c_sort, "ticker"], ascending=[asc, True], na_position="last", kind="mergesort")
 
 
 if use_range:
@@ -252,7 +264,7 @@ if use_range:
     head = (f"{inr['ticker'].nunique()} stock(s)" + (f", {len(inr)} stock-days" if show_every else "")
             + f" within +/- {tol}% of the buy price on at least one day from {info['asked_date']} to {info['date']}")
 elif is_high_drop:
-    head = f"{len(inr)} stock(s) down >= {drop_pct:g}% from 52w high"
+    head = f"{len(inr)} stock(s) down >= {drop_pct:g}% from {lookback_label} high"
 else:
     head = f"{len(inr)} stock(s) within +/- {tol}% of the buy price"
 st.subheader(head + (f" (passing {', '.join(active_filts)})" if active_filts else ""))
@@ -281,12 +293,16 @@ if check and len(inr):
 
 sr_kind = ui.en.load_strategy(key).get("kind") == "support_resistance"
 top_kind = bool(ui.en.load_strategy(key).get("top_n_mcap"))
-view = inr.reindex(columns=(["date", "ticker", "days_hit", "regime"] if use_range else ["ticker"])
-                   + (["mcap_rank"] if top_kind else []) + ["market_cap", "close", "pct_from_52w_high", "buy_price", "pct_from_buy", "peak_after", "peak_after_pct",
-                            "peak_after_date", "low_touched_buy", "hl_ratio",
-                            "passes_hl_filter", "discount_rank", "top_n", "support", "resistance"]
-                   + (["near_52w_pct", "near_which", "support_touches", "upside_pct"] if sr_kind else []) + ["pe_ttm", f"peg_{peg_yrs}y", f"eps_growth_{peg_yrs}y",
-                            "revenue_growth_q_yoy", "revenue_growth_ttm_yoy", "debt_to_equity", "debt_note", "fund_filed"]).copy()
+cols_to_show = (["date", "ticker", "days_hit", "regime"] if use_range else ["ticker"]) \
+    + (["mcap_rank"] if top_kind else []) \
+    + ["market_cap", "close", "pct_from_peak", "pct_from_52w_high", "pct_from_2y_high", "pct_from_52w_low", "pct_from_2y_low",
+       "buy_price", "pct_from_buy", "peak_price", "floor_price", "peak_after", "peak_after_pct",
+       "peak_after_date", "low_touched_buy", "hl_ratio",
+       "passes_hl_filter", "discount_rank", "top_n", "support", "resistance"] \
+    + (["near_52w_pct", "near_which", "support_touches", "upside_pct"] if sr_kind else []) \
+    + ["pe_ttm", f"peg_{peg_yrs}y", f"eps_growth_{peg_yrs}y",
+       "revenue_growth_q_yoy", "revenue_growth_ttm_yoy", "debt_to_equity", "debt_note", "fund_filed"]
+view = inr.reindex(columns=cols_to_show).copy()
 view["pct_from_buy"] *= 100
 view["peak_after_pct"] *= 100
 view[f"eps_growth_{peg_yrs}y"] *= 100
@@ -325,8 +341,18 @@ st.dataframe(view, hide_index=True, width="stretch", column_config={
     "days_hit": st.column_config.NumberColumn("days in range", format="%d",
                                               help="number of days in the date range it qualified (with the filters)"),
     "pct_from_buy": st.column_config.NumberColumn("% from buy", format="%.1f%%"),
+    "pct_from_peak": st.column_config.NumberColumn(f"vs {lookback_label} high", format="%+.1f%%",
+                                                   help=f"Current price vs {lookback_label} high"),
     "pct_from_52w_high": st.column_config.NumberColumn("vs 52w high", format="%+.1f%%",
                                                        help="Current price vs 52-week high"),
+    "pct_from_2y_high": st.column_config.NumberColumn("vs 2y high", format="%+.1f%%",
+                                                      help="Current price vs 2-year high"),
+    "pct_from_52w_low": st.column_config.NumberColumn("vs 52w low", format="%+.1f%%",
+                                                      help="Current price vs 52-week low"),
+    "pct_from_2y_low": st.column_config.NumberColumn("vs 2y low", format="%+.1f%%",
+                                                     help="Current price vs 2-year low"),
+    "peak_price": st.column_config.NumberColumn(f"{lookback_label} high", format="%.2f"),
+    "floor_price": st.column_config.NumberColumn(f"{lookback_label} low", format="%.2f"),
     "close": st.column_config.NumberColumn(format="%.2f"),
     "buy_price": st.column_config.NumberColumn("buy price", format="%.2f"),
     "peak_after": st.column_config.NumberColumn("peak in next year", format="%.2f",

@@ -52,7 +52,7 @@ def quotes(tickers, downloader=None):
 
 
 def base_values(tcon, tickers):
-    """52-week values for the NEXT session: the latest 252 stored sessions of each ticker (the last one included)."""
+    """52-week and 2-year values for the NEXT session: the latest stored sessions of each ticker (the last one included)."""
     q = ",".join("?" * len(tickers))
     return tcon.execute(f"""
         WITH r AS (SELECT ticker, date, low, high, close,
@@ -65,10 +65,13 @@ def base_values(tcon, tickers):
                     THEN max(high) FILTER (WHERE rn <= {LOOKBACK_52W}) END AS high_52w,
                CASE WHEN count(*) FILTER (WHERE rn <= {LOOKBACK_52W}) = {LOOKBACK_52W}
                     THEN avg(close) FILTER (WHERE rn <= {LOOKBACK_52W}) END AS avg_close_52w,
+               min(low) FILTER (WHERE rn <= 504) AS low_2y,
+               max(high) FILTER (WHERE rn <= 504) AS high_2y,
+               avg(close) FILTER (WHERE rn <= 504) AS avg_close_2y,
                CASE WHEN count(*) FILTER (WHERE rn <= {LOOKBACK_6M}) = {LOOKBACK_6M}
                     THEN min(low) FILTER (WHERE rn <= {LOOKBACK_6M}) END AS low_6m,
                max(date) AS last_stored
-        FROM r WHERE rn <= {LOOKBACK_52W} GROUP BY ticker""", list(tickers)).df()
+        FROM r WHERE rn <= 504 GROUP BY ticker""", list(tickers)).df()
 
 
 def live_day(tcon):
