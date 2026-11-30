@@ -90,8 +90,8 @@ def next_levels(tcon, tickers):
 def screen(strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fcon=None, quotes_=None, day=None, levels=None, **overrides):
     """Like engine.screen for today, with live prices. Returns (info, DataFrame)."""
     s = en.load_strategy(strategy)
-    if overrides:
-        s.update({k: v for k, v in overrides.items() if v is not None})
+    for k, v in overrides.items():
+        s[k] = v
     day = day or dt.datetime.now(us.NY).date()
     last_stored = run(tcon, "SELECT max(date) FROM prices_daily WHERE ticker = 'QQQ'")[0][0]
     uni = (universe or s["universe"]).upper()

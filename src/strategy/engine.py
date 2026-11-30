@@ -103,8 +103,8 @@ def screen(day, strategy="dip_buyer", tol_pct=5.0, universe=None, tcon=None, fco
     """All index members on `day` with the strategy's values; `in_range` = close within +/- tol_pct
     of the buy price. Returns (info dict, DataFrame sorted by % from buy price)."""
     s = load_strategy(strategy)
-    if overrides:
-        s.update({k: v for k, v in overrides.items() if v is not None})
+    for k, v in overrides.items():
+        s[k] = v
     own = tcon is None
     tcon = tcon or connect(TECH_DB, read_only=True)
     fcon = fcon or connect(FUND_DB, read_only=True)
@@ -177,7 +177,10 @@ def derive(df, s, reg, tol_pct, tcon, fcon, day):
     df["low_touched_buy"] = df["low"] <= df["buy_price"]
     df.loc[ok, "discount_rank"] = df.loc[ok, "discount_score"].rank(method="first")
     df["top_n"] = df["discount_rank"] <= s["max_positions"]
-    df["in_range"] = df["pct_from_buy"].abs() * 100 <= tol_pct
+    if s.get("kind") == "high_drop":
+        df["in_range"] = df["close"] <= df["buy_price"] * (1.0 + tol_pct / 100.0)
+    else:
+        df["in_range"] = df["pct_from_buy"].abs() * 100 <= tol_pct
     if s.get("top_n_mcap"):
         df["in_range"] &= df["mcap_rank"] <= s["top_n_mcap"]
     df["note"] = ""

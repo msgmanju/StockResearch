@@ -33,10 +33,10 @@ elif _s.get("kind") == "support_resistance":
 
 BUCKETS = {
     "Mega Cap 30": {"universe": "BOTH", "top_n": 30},
-    "NASDAQ 100": {"universe": "NDX", "top_n": None},
-    "S&P 100": {"universe": "SP100", "top_n": None},
-    "S&P 500": {"universe": "SP500", "top_n": None},
-    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": None},
+    "NASDAQ 100": {"universe": "NDX", "top_n": 0},
+    "S&P 100": {"universe": "SP100", "top_n": 0},
+    "S&P 500": {"universe": "SP500", "top_n": 0},
+    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": 0},
 }
 if _s.get("top_n_mcap") == 30:
     default_bucket = "Mega Cap 30"
@@ -69,7 +69,7 @@ with st.form("bt"):
         topn = st.checkbox("Only stocks ranked within the top N (discount; Support Buyer: strongest support)", value=False)
     c1, c2, c3 = st.columns(3)
     with c1:
-        use_top = st.checkbox("Only the largest companies by market cap", value=(default_top_n is not None),
+        use_top = st.checkbox("Only the largest companies by market cap", value=bool(default_top_n and default_top_n > 0),
                               help="Market cap on each day = close x shares known before that day (SEC filings). "
                                    "Ranked among the index members that day; share classes (GOOG/GOOGL) count as one.")
         top_n = st.number_input("How many largest companies (N)", 1, 500, int(default_top_n or 30), 1, disabled=not use_top)

@@ -18,26 +18,44 @@ live = False
 
 # 1-Click Strategy Presets
 PRESETS = [
-    "52W High Drop (-30% to -40%)",
+    "52W High Drop: Mega-Cap 30",
+    "52W High Drop: S&P 500",
+    "52W High Drop: NASDAQ 100",
     "Default: Top 30 Big-Cap Dips",
     "All S&P 500 Dips",
     "Support Touches",
     "Custom Setup"
 ]
-preset = st.segmented_control("Strategy preset", PRESETS, default="52W High Drop (-30% to -40%)")
+preset = st.segmented_control("Strategy preset", PRESETS, default="52W High Drop: Mega-Cap 30")
 
 BUCKET_CHOICES = {
     "Mega Cap 30": {"universe": "BOTH", "top_n": 30},
-    "NASDAQ 100": {"universe": "NDX", "top_n": None},
-    "S&P 100": {"universe": "SP100", "top_n": None},
-    "S&P 500": {"universe": "SP500", "top_n": None},
-    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": None},
+    "NASDAQ 100": {"universe": "NDX", "top_n": 0},
+    "S&P 100": {"universe": "SP100", "top_n": 0},
+    "S&P 500": {"universe": "SP500", "top_n": 0},
+    "All (S&P 500 + NASDAQ 100)": {"universe": "BOTH", "top_n": 0},
 }
 
 # Default values based on selected preset
-if preset == "52W High Drop (-30% to -40%)":
+if preset == "52W High Drop: Mega-Cap 30":
     default_strat_idx = list(strats).index("high_drop_buyer") if "high_drop_buyer" in strats else 0
     default_bucket_idx = list(BUCKET_CHOICES).index("Mega Cap 30")
+    default_de = True
+    default_de_val = 0.6
+    default_rg = True
+    default_rg_val = 5.0
+    default_drop_pct = 30.0
+elif preset == "52W High Drop: S&P 500":
+    default_strat_idx = list(strats).index("high_drop_buyer") if "high_drop_buyer" in strats else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("S&P 500")
+    default_de = True
+    default_de_val = 0.6
+    default_rg = True
+    default_rg_val = 5.0
+    default_drop_pct = 30.0
+elif preset == "52W High Drop: NASDAQ 100":
+    default_strat_idx = list(strats).index("high_drop_buyer") if "high_drop_buyer" in strats else 0
+    default_bucket_idx = list(BUCKET_CHOICES).index("NASDAQ 100")
     default_de = True
     default_de_val = 0.6
     default_rg = True
@@ -76,6 +94,13 @@ else:
     default_rg_val = 15.0
     default_drop_pct = 30.0
 
+if "current_preset" not in st.session_state:
+    st.session_state["current_preset"] = preset
+if st.session_state["current_preset"] != preset:
+    st.session_state["current_preset"] = preset
+    st.session_state["screener_stock_bucket"] = list(BUCKET_CHOICES)[default_bucket_idx]
+    st.session_state["screener_strategy"] = list(strats)[default_strat_idx]
+
 if today_live:
     l1, l2 = st.columns([3, 1])
     live = l1.toggle(f"Live: today ({today_live:%a %b %d}) with prices right now", value=True,
@@ -85,7 +110,7 @@ if today_live:
         ui.live_quotes.clear()
 
 c1, c2, c3, c4 = st.columns(4)
-key = c1.selectbox("Strategy", list(strats), index=default_strat_idx, format_func=lambda k: strats[k])
+key = c1.selectbox("Strategy", list(strats), key="screener_strategy", index=default_strat_idx, format_func=lambda k: strats[k])
 RANGE_MAX_DAYS = 731
 with c2:
     use_range = st.checkbox("Date range (optional)", value=False,
@@ -107,7 +132,7 @@ with c2:
         day = st.date_input("Date", value=ui.last_session(), min_value=ui.first_session(),
                             max_value=ui.last_session(), disabled=live, help="Off while 'Live' is on")
 tol = c3.slider("Tolerance around the buy price (+/- %)", 0.5, 20.0, 5.0, 0.5)
-bucket_pick = c4.selectbox("Stock bucket", list(BUCKET_CHOICES), index=default_bucket_idx,
+bucket_pick = c4.selectbox("Stock bucket", list(BUCKET_CHOICES), key="screener_stock_bucket", index=default_bucket_idx,
                            help="Mega Cap 30, NASDAQ 100, S&P 100, S&P 500, or All")
 selected_bucket = BUCKET_CHOICES[bucket_pick]
 universe = selected_bucket["universe"]
@@ -122,7 +147,7 @@ if is_high_drop:
 else:
     drop_pct = 30.0
 
-with st.expander("Filter constraints & options (Debt/Equity, Revenue Growth, PEG)", expanded=(preset == "Custom Setup")):
+with st.expander("Filter constraints & options (Debt/Equity, Revenue Growth, PEG)", expanded=True):
     f1, f2, f3, f4 = st.columns(4)
     with f1:
         use_de = st.checkbox("Limit debt / equity", value=default_de)
@@ -285,12 +310,20 @@ inr = sort_rows(inr)
 df = sort_rows(df)
 filt = [f"PEG ({peg_yrs}y) <= {peg_max:g}" if use_peg else None, f"debt/equity <= {de_max:g}" if use_de else None,
         f"revenue growth >= {rg_min:g}%" if use_rg else None, "volatility filter" if only_top else None]
+active_filts = [x for x in filt if x]
 if use_range:
     head = (f"{inr['ticker'].nunique()} stock(s)" + (f", {len(inr)} stock-days" if show_every else "")
             + f" within +/- {tol}% of the buy price on at least one day from {info['asked_date']} to {info['date']}")
+elif is_high_drop:
+    head = f"{len(inr)} stock(s) down >= {drop_pct:g}% from 52w high"
 else:
     head = f"{len(inr)} stock(s) within +/- {tol}% of the buy price"
-st.subheader(head + (f" and passing {', '.join(x for x in filt if x)}" if any(filt) else ""))
+st.subheader(head + (f" (passing {', '.join(active_filts)})" if active_filts else ""))
+
+total_in_range = len(df[df["in_range"]])
+if active_filts and total_in_range > len(inr):
+    st.caption(f"Showing **{len(inr)}** of **{total_in_range}** stocks that met the drop criteria "
+               f"({total_in_range - len(inr)} excluded by active filters: {', '.join(active_filts)}).")
 
 checks = None
 CHECK_MAX = 300
