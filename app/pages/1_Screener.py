@@ -1,4 +1,5 @@
 import datetime as dt
+import importlib
 import io
 
 import numpy as np
@@ -6,6 +7,10 @@ import pandas as pd
 import streamlit as st
 
 import ui_common as ui
+import src.strategy.engine as en
+import src.strategy.live as lv
+importlib.reload(en)
+importlib.reload(lv)
 from src.strategy.report import write_range, write_screen
 
 st.set_page_config(page_title="Screener", layout="wide")

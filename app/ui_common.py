@@ -12,18 +12,34 @@ from src.strategy import engine as en  # noqa: E402
 from src import membership as mb  # noqa: E402
 
 
+BUNDLE_VERSION = "2026-11-29"
+VERSION_FILE = DATA_DIR / ".bundle_version"
+
+
 def _ensure_databases():
-    """Ensure databases exist. On Streamlit Cloud, download from GitHub Release if missing."""
-    if TECH_DB.exists() and FUND_DB.exists():
+    """Ensure databases exist. On Streamlit Cloud, download from GitHub Release if missing or outdated."""
+    if (
+        TECH_DB.exists()
+        and FUND_DB.exists()
+        and VERSION_FILE.exists()
+        and VERSION_FILE.read_text().strip() == BUNDLE_VERSION
+    ):
         return
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     import zipfile, requests
 
     local_bundle = ROOT / "data_bundle.zip"
-    if local_bundle.exists():
+    if local_bundle.exists() and TECH_DB.exists() and FUND_DB.exists():
+        VERSION_FILE.write_text(BUNDLE_VERSION)
+        return
+    elif local_bundle.exists():
         with st.spinner("Extracting local database bundle..."):
             with zipfile.ZipFile(local_bundle, "r") as z:
                 z.extractall(DATA_DIR)
+        VERSION_FILE.write_text(BUNDLE_VERSION)
+        st.cache_resource.clear()
+        st.cache_data.clear()
         return
 
     direct_url = "https://github.com/msgmanju/StockResearch/releases/download/v1.0.0/data_bundle.zip"
@@ -31,7 +47,7 @@ def _ensure_databases():
 
     # 1. Try direct public download (timeout 120s)
     try:
-        with st.spinner("📥 Downloading historical database (~112 MB, one-time setup)..."):
+        with st.spinner("📥 Downloading updated database (~109 MB, one-time sync)..."):
             r = requests.get(direct_url, stream=True, timeout=120)
             if r.status_code == 200:
                 with open(target_zip, "wb") as f:
@@ -42,7 +58,10 @@ def _ensure_databases():
                     z.extractall(DATA_DIR)
                 target_zip.unlink(missing_ok=True)
                 if TECH_DB.exists() and FUND_DB.exists():
-                    return                                 # done (no st.rerun here: it is swallowed by the except)
+                    VERSION_FILE.write_text(BUNDLE_VERSION)
+                    st.cache_resource.clear()
+                    st.cache_data.clear()
+                    return
     except Exception:
         pass
 
@@ -123,6 +142,9 @@ def _ensure_databases():
     with zipfile.ZipFile(target_zip, "r") as z:
         z.extractall(DATA_DIR)
     target_zip.unlink(missing_ok=True)
+    VERSION_FILE.write_text(BUNDLE_VERSION)
+    st.cache_resource.clear()
+    st.cache_data.clear()
 
 
 def check_index_built(universe):
