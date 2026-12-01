@@ -68,5 +68,10 @@ with r6.container(border=True):
     st.page_link("pages/6_Fundamentals.py", label="Fundamental analysis", icon=":material/account_balance:")
     st.caption("Audited balance sheets, margins, debt-to-equity ratios, and peer company comparisons.")
 
+r7, _r8, _r9 = st.columns(3)
+with r7.container(border=True):
+    st.page_link("pages/7_Earnings_Calendar.py", label="Financial results calendar", icon=":material/calendar_month:")
+    st.caption("Upcoming and recent earnings dates, EPS estimates, and surprises for S&P 100, NASDAQ-100, and S&P 500 stocks.")
+
 st.caption("Rules defined in `config/strategies.toml` • Read-only database connection")
 
