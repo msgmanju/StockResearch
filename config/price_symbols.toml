@@ -33,21 +33,22 @@ note = "QVC Group (formerly Qurate QRTEA): OTC QVCAQ from Apr 24 2026"
 
 [[symbol]]
 ticker = "DD-OLD"
-try = ["DD"]
-note = "E.I. du Pont de Nemours before the Sep 2017 DowDuPont merger: Tiingo's DD history (Yahoo's DD history before 2017 is a different company)"
+history = "keep"
+note = "E.I. du Pont de Nemours before the Sep 2017 DowDuPont merger: stored from Tiingo's DD history (Yahoo's DD history before 2017 is a different company - never load it for DD-OLD; Tiingo removed Nov 2026)"
 
 # ---- Other per-stock rules
-#   source = "tiingo"   always take this stock's prices from Tiingo (Yahoo's history is wrong)
+#   history = "keep"    never reload this stock's stored history (it came from Tiingo because Yahoo's is
+#                       wrong); the update only adds new days from Yahoo and reports a new split for review
 #   first_date = ...    drop prices before this date (e.g. thin over-the-counter prints before a US listing)
 
 [[symbol]]
 ticker = "XRX"
-source = "tiingo"
+history = "keep"
 note = "Yahoo records the Conduent spin-off (Jan 3 2017) as a 1.518 'split', putting a false +19.8% jump in the history; Tiingo has the correct actions"
 
 [[symbol]]
 ticker = "DD"
-source = "tiingo"
+history = "keep"
 note = "Yahoo's Jun 3 2019 factor (0.4725) mixes the 1-for-3 reverse split with the Corteva spin-off, putting a false +17.8% jump in the history; Tiingo has the 1-for-3 split"
 
 [[symbol]]

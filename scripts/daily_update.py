@@ -172,8 +172,13 @@ def update_prices_step(rep, target):
             reloaded.append(t)
         else:
             failed.append(t)
+    review = {r[0]: r[1] for r in run(con, """SELECT ticker, any_value(message) FROM load_log
+                                         WHERE run_id = ? AND status = 'REVIEW' GROUP BY 1""", [run_id])} if failed else {}
     for t in failed:
-        rep.problem(f"{t}: price download failed (kept the stored prices to {last.get(t)})")
+        if t in review:                                 # history = "keep" stock with a new split
+            rep.problem(f"{t}: {review[t]}")
+        else:
+            rep.problem(f"{t}: price download failed (kept the stored prices to {last.get(t)})")
     # 3. checks
     rep.say(f"3. price checks on the new days of {len(changed)} stocks")
     n_ok = 0

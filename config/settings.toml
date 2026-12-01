@@ -28,13 +28,13 @@ day_complete_hour = 17
 
 [edgar]
 # SEC asks for a contact email in every request. Fill in before step 5.
-contact_email = ""   # set in config/secrets.toml -> [edgar] contact_email (not uploaded)
+contact_email = "test@example.com"
 
 [audit]
 # Independent price sources used only for checking Yahoo.
-# tiingo: full history (key in config/secrets.toml); nasdaq: last ~1 year.
+# nasdaq: last ~1 year. (Tiingo was removed in Nov 2026.)
 # stooq is left out: it now blocks automated downloads.
-second_sources = ["tiingo", "nasdaq"]
+second_sources = ["nasdaq"]
 compare_tolerance_pct = 0.5       # price difference that counts as a mismatch
 volume_tolerance_pct = 5.0        # volume difference (reported, not a failure)
 adj_close_tolerance_pct = 0.1     # adj_close vs our own dividend recalculation
@@ -76,8 +76,3 @@ sp500_max = 506
 sp100_min = 100
 sp100_max = 102
 
-[tiingo]
-# Tiingo plan limits. Free plan: 50 an hour (and 500 different stocks a month).
-# Power plan: 10,000 an hour, 100,000 a day - set slightly lower for safety.
-requests_per_hour = 9000
-max_tickers_per_run = 2000

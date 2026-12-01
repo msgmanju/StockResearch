@@ -48,8 +48,8 @@ Normal order: update_prices.py -> audit_prices.py -> calc_technicals.py
 - Readable report: `logs/audit/<TICKER>_prices_<date_time>.txt`
 - Excel: `exports/audit/<TICKER>_price_audit.xlsx` (summary, issues, side-by-side vs Nasdaq/Stooq)
 - Thresholds and sources: `[audit]` section of `config/settings.toml`
-- API keys (Tiingo, later GuruFocus): `config/secrets.toml` - keep this file private
-- Tiingo free plan: 50 requests/hour, 1,000/day, 500 tickers/month; the audit waits automatically at the hourly limit
+- API keys (GuruFocus) and the SEC contact email: `config/secrets.toml` - keep this file private
+- Tiingo is no longer used (removed Nov 2026). DD, DD-OLD and XRX keep their stored Tiingo history (`history = "keep"` in config/price_symbols.toml); only new days are added from Yahoo
 
 ## Steps 3-4: 52-week values, buy price, support/resistance
     python scripts/calc_technicals.py   # rebuild technicals for tickers.txt

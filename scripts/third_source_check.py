@@ -1,5 +1,6 @@
 """
-Settle Yahoo-vs-Tiingo disagreements with a third source (Nasdaq.com, then Stooq).
+Settle Yahoo-vs-Tiingo disagreements recorded by earlier audits with a third source (Nasdaq.com, then Stooq).
+(Tiingo itself was removed in Nov 2026; the Tiingo values used here are the ones stored by those audits.)
 
     python scripts/third_source_check.py            # all open close / high-low disputes from the last audit
     python scripts/third_source_check.py BIDU WAB   # just these stocks
@@ -46,7 +47,7 @@ def open_disputes(con, picked):
           AND i.field IN ('close', 'high', 'low')
           AND (i.note LIKE '[FAIL]%' OR i.note LIKE '[REVIEW]%')
         ORDER BY 1, 3""")
-    skip = {t for t, r in up.symbol_rules().items() if r.get("source") == "tiingo"}   # re-sourced anyway
+    skip = {t for t, r in up.symbol_rules().items() if r.get("history") == "keep"}   # stored history kept as is
     return [r for r in rows if r[0] not in skip and (not picked or r[0] in picked)]
 
 

@@ -1,19 +1,17 @@
 """
-Tiingo as the STORED price source - used only when Yahoo has no data
-(usually a delisted stock). Output matches yahoo_prices.fetch():
+Reader for the Tiingo price files saved earlier under data/raw/tiingo/ (Nov 2026: Tiingo is no longer used -
+nothing is downloaded and no key is needed). Some stored histories came from Tiingo (DD, XRX, DD-OLD and a
+few delisted stocks); the price audit rebuilds them from these saved files. Output matches yahoo_prices.fetch():
 open/high/low/close split-adjusted (not dividend-adjusted), adj_close
 split- and dividend-adjusted, volume split-adjusted.
 Tiingo stocks are always downloaded in full (one request), because Tiingo
 reports actual traded prices and the split adjustment needs the whole history.
 """
-import datetime as dt
 import json
 from pathlib import Path
 
 import pandas as pd
 
-from src.collect.second_sources import tiingo_raw
-from src.common import START_DATE
 
 SOURCE = "tiingo"
 PRICE_COLS = ["date", "open", "high", "low", "close", "adj_close", "volume"]
@@ -57,13 +55,6 @@ def filler_rows(prices):
     typical = vol.where(vol > 0).rolling(60, min_periods=5).median().shift(1).ffill()
     tiny = (vol == 0) | (vol < 0.01 * typical)          # e.g. 258 shares vs 20 million normally
     return (tiny & flat & (p["close"] == p["close"].shift(1))).reindex(prices.index)
-
-
-def fetch(ticker: str, start: dt.date = START_DATE, end: dt.date | None = None):
-    """Same return shape as yahoo_prices.fetch(): (prices, actions, raw_file)."""
-    rows, raw_file = tiingo_raw(ticker, START_DATE, end or dt.date.today())
-    prices, actions = transform(rows)
-    return prices, actions, str(raw_file)
 
 
 def replay_raw(raw_dir: Path, ticker: str):

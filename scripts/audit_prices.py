@@ -6,9 +6,9 @@ Audit stored daily prices (docs/AUDIT_PROCEDURE.md) and set each stock's status.
     python scripts/audit_prices.py --members     # every index member with prices (price_coverage OK)
     python scripts/audit_prices.py --members --resume   # continue: skip stocks already audited today
     python scripts/audit_prices.py --offline     # skip the second-source comparison
-    python scripts/audit_prices.py --sources tiingo,nasdaq   # choose the second source(s)
+    python scripts/audit_prices.py --sources nasdaq          # choose the second source(s)
 
-With --members the second source is Tiingo only (Nasdaq.com covers just the last year) unless
+With --members the second source is Nasdaq.com (last ~1 year; Tiingo was removed in Nov 2026) unless
 --sources is given, and the detailed per-stock reports are written only for stocks that are not
 VERIFIED; every stock is still in the database and in exports/audit/price_audit_summary.xlsx.
 
@@ -86,7 +86,7 @@ def main(args=None, db_path=TECH_DB, sources=None, quiet=False):
 
     if members_mode:
         tickers = _members(con)
-        sources = sources or ["tiingo"]
+        sources = sources or ["nasdaq"]
         quiet = True
     else:
         tickers = read_tickers(plain)

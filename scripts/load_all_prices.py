@@ -9,9 +9,9 @@ the prices really cover the days each stock was in the index.
     python scripts/load_all_prices.py --retry      # also re-try stocks marked PARTIAL / NO DATA
 
 Phase 1 - Yahoo for every stock not yet loaded (about 1-2 seconds each).
-Phase 2 - Tiingo for stocks Yahoo can't cover (mostly delisted ones). Tiingo's free plan allows
-          50 requests an hour, so this phase waits between batches; it is safe to stop (Ctrl+C)
-          and run again later - finished stocks are skipped.
+Phase 2 - other Yahoo symbols from config/price_symbols.toml ("try") for stocks phase 1 couldn't
+          cover. (Tiingo, the old backup source for delisted stocks, was removed in Nov 2026; histories
+          already stored from it are kept.) Safe to stop (Ctrl+C) and run again - finished stocks are skipped.
 
 Coverage rule (docs/AUDIT_PROCEDURE.md, step 6):
   member days = trading days the stock was in either index, from the backtest start to today.
@@ -33,9 +33,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pandas as pd  # noqa: E402
 
-from src.common import EXPORTS_DIR, LOGS_DIR, ROOT, SETTINGS, START_DATE, TECH_DB, connect, run  # noqa: E402
+from src.common import EXPORTS_DIR, LOGS_DIR, ROOT, START_DATE, TECH_DB, connect, run  # noqa: E402
 from src.schema import create_technicals  # noqa: E402
-from src.collect import yahoo_prices, tiingo_prices, second_sources  # noqa: E402
+from src.collect import yahoo_prices, tiingo_prices  # noqa: E402  (tiingo_prices: filler-row check only)
 from src import membership as mb  # noqa: E402
 from src import corrections  # noqa: E402
 import scripts.update_prices as up  # noqa: E402
@@ -54,8 +54,7 @@ def load_symbols():
 OK_SHARE = 0.99
 MAX_MISSING_DAYS = 2      # a short membership can still be OK with 1-2 missing days (e.g. a half-day session)
 YAHOO_PAUSE = 0.5          # seconds between Yahoo requests
-# Most stocks sent to Tiingo in one run (free plan: 500 different tickers a month; Power: no monthly cap)
-TIINGO_MAX = int((SETTINGS.get("tiingo") or {}).get("max_tickers_per_run", 300))
+WAITING = ("waiting for phase 2", "waiting for Tiingo")    # second label: runs before Nov 2026
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS price_coverage (
@@ -151,9 +150,8 @@ def save(con, row):
 
 
 def _yahoo_with_retry(con, ticker, run_id, fetch):
-    no_tiingo = lambda *a, **k: (pd.DataFrame(columns=yahoo_prices.PRICE_COLS), EMPTY_ACTIONS, None)  # noqa: E731
     for attempt in range(3):
-        res = up.update_ticker(con, ticker, run_id, fetch, no_tiingo)
+        res = up.update_ticker(con, ticker, run_id, fetch)
         last_err = run(con, """SELECT message FROM load_log WHERE run_id = ? AND ticker = ?
                                ORDER BY run_at DESC LIMIT 1""", [run_id, ticker])
         msg = last_err[0][0] if last_err else ""
@@ -165,14 +163,12 @@ def _yahoo_with_retry(con, ticker, run_id, fetch):
     return "ERROR"
 
 
-def try_tiingo(con, ticker, days, run_id, fetch_tiingo, symbol=None, source="tiingo"):
-    """Download (Tiingo by default); keep it only if it covers more member days than what is stored.
-    symbol: another symbol to download for this ticker (e.g. the OTC symbol after a bankruptcy)."""
+def try_symbol(con, ticker, days, run_id, fetch, symbol=None, source="yahoo"):
+    """Download another symbol for this ticker (e.g. the OTC symbol after a bankruptcy); keep it only if
+    it covers more member days than what is stored."""
     sym = symbol or ticker
     try:
-        prices, actions, raw_file = fetch_tiingo(sym, START_DATE)
-    except ConnectionError as e:                      # Tiingo usage limit (HTTP 429): not the stock's fault
-        return f"LIMIT: {e}"
+        prices, actions, raw_file = fetch(sym, START_DATE)
     except Exception as e:
         up._log(con, run_id, ticker, source, "coverage", START_DATE, [], "ERROR", f"{type(e).__name__}: {e}", None)
         return f"{source.title()} {sym}: {type(e).__name__}: {e}"
@@ -191,26 +187,11 @@ def try_tiingo(con, ticker, days, run_id, fetch_tiingo, symbol=None, source="tii
     return f"{label} used (covers {new_share:.0%} of member days; before {old_share:.0%})"
 
 
-def apply_symbol_rules(con, tickers, run_id, fetch_tiingo):
-    """config/price_symbols.toml: switch a stock to Tiingo, or drop prices before its first_date."""
+def apply_symbol_rules(con, tickers, run_id, fetch_tiingo=None):
+    """config/price_symbols.toml: drop prices before a stock's first_date. (fetch_tiingo: no longer used.)"""
     rules = up.symbol_rules()
     for t in tickers:
         r = rules.get(t) or {}
-        if r.get("source") == tiingo_prices.SOURCE:
-            cur = run(con, "SELECT any_value(source) FROM prices_daily WHERE ticker = ?", [t])[0][0]
-            if cur != tiingo_prices.SOURCE:
-                try:
-                    prices, actions, raw_file = fetch_tiingo(t, START_DATE)
-                except Exception as e:
-                    print(f"  {t}: could not switch to Tiingo - {type(e).__name__}: {e}")
-                    continue
-                if prices.empty:
-                    print(f"  {t}: Tiingo returned no data - kept {cur}")
-                    continue
-                up._store(con, t, tiingo_prices.SOURCE, prices, actions, replace_all=True)
-                up._log(con, run_id, t, tiingo_prices.SOURCE, "full reload", START_DATE, prices, "OK",
-                        "switched to Tiingo (config/price_symbols.toml)", raw_file)
-                print(f"  {t}: switched to Tiingo ({len(prices):,} days) - {r.get('note', '')}")
         first = r.get("first_date")
         if first:
             n = run(con, "SELECT count(*) FROM prices_daily WHERE ticker = ? AND date < ?", [t, first])[0][0]
@@ -219,7 +200,7 @@ def apply_symbol_rules(con, tickers, run_id, fetch_tiingo):
                 print(f"  {t}: removed {n:,} row(s) before {first} - {r.get('note', '')}")
 
 
-def _phase1(con, todo, run_id, fetch, pause, days_of, need_tiingo):
+def _phase1(con, todo, run_id, fetch, pause, days_of, need_more):
     for i, t in enumerate(todo, 1):
         stored = run(con, "SELECT count(*), any_value(source) FROM prices_daily WHERE ticker = ?", [t])[0]
         if stored[0] == 0 or stored[1] == yahoo_prices.SOURCE:
@@ -228,12 +209,12 @@ def _phase1(con, todo, run_id, fetch, pause, days_of, need_tiingo):
             time.sleep(pause)
         row = assess(con, t, days_of[t])
         if row["status"] != "OK":
-            need_tiingo.append(t)
-            row["note"] = "waiting for Tiingo"
+            need_more.append(t)
+            row["note"] = WAITING[0]
         save(con, row)
 
 
-def main(args=None, today=None, fetch=yahoo_prices.fetch, fetch_tiingo=tiingo_prices.fetch,
+def main(args=None, today=None, fetch=yahoo_prices.fetch, fetch_tiingo=None,
          db_path=TECH_DB, pause=YAHOO_PAUSE):
     args = sys.argv[1:] if args is None else list(args)
     yahoo_only, retry = "--yahoo-only" in args, "--retry" in args
@@ -266,7 +247,7 @@ def main(args=None, today=None, fetch=yahoo_prices.fetch, fetch_tiingo=tiingo_pr
     stored = {r[0] for r in run(con, "SELECT DISTINCT ticker FROM prices_daily")}
     prev = {t: (s, n or "") for t, s, n in run(con, "SELECT ticker, status, note FROM price_coverage")}
     for t in tickers:
-        if t in stored and prev.get(t, ("", ""))[1] != "waiting for Tiingo":
+        if t in stored and prev.get(t, ("", ""))[1] not in WAITING:
             row = assess(con, t, days_of[t])
             if row["status"] != "OK" and prev.get(t):          # keep what was tried before
                 row["note"] = prev[t][1]
@@ -277,61 +258,36 @@ def main(args=None, today=None, fetch=yahoo_prices.fetch, fetch_tiingo=tiingo_pr
         if picked or t not in done:
             return True
         status, note = done[t]
-        return status != "OK" and (retry or note == "waiting for Tiingo")
+        return status != "OK" and (retry or note in WAITING)
     todo = [t for t in tickers if unfinished(t)]
     print(f"Run {run_id}: {len(tickers)} stocks; already finished {len(tickers) - len(todo)}; to do {len(todo)}")
 
     # ---- phase 1: Yahoo
-    need_tiingo = [t for t, (st, n) in done.items() if n == "waiting for Tiingo" and t in todo]
-    todo_yahoo = [t for t in todo if t not in need_tiingo]
+    need_more = [t for t, (st, n) in done.items() if n in WAITING and t in todo]
+    todo_yahoo = [t for t in todo if t not in need_more]
     try:
-        _phase1(con, todo_yahoo, run_id, fetch, pause, days_of, need_tiingo)
+        _phase1(con, todo_yahoo, run_id, fetch, pause, days_of, need_more)
     except KeyboardInterrupt:
         print("\nStopped. Everything finished so far is saved - run the same command again to continue.")
         con.close()
         return
 
-    # ---- phase 2: Tiingo (and other symbols from config/price_symbols.toml) for what Yahoo couldn't cover
+    # ---- phase 2: other Yahoo symbols (config/price_symbols.toml "try") for what phase 1 couldn't cover
     symbols = load_symbols()
-    if need_tiingo and not yahoo_only:
-        if len(need_tiingo) > TIINGO_MAX:
-            print(f"{len(need_tiingo)} stocks need Tiingo; doing {TIINGO_MAX} now (monthly limit), rest next run")
-        batch = need_tiingo[:TIINGO_MAX]
-        per_hour = second_sources.TIINGO_PER_HOUR
-        hrs = max(0, len(batch) - per_hour) / per_hour
-        print(f"\nTiingo phase: {len(batch)} stocks (about {hrs:.1f} h of waiting for the hourly limit; "
-              f"safe to stop with Ctrl+C and run again)")
-        limited = False
+    if need_more and not yahoo_only:
+        print(f"\nPhase 2: {len(need_more)} stock(s) not fully covered by Yahoo")
         try:
-            for i, t in enumerate(batch, 1):
-                print(f"[T {i}/{len(batch)}] {t}")
-                note = try_tiingo(con, t, days_of[t], run_id, fetch_tiingo)
-                if note.startswith("LIMIT"):
-                    if limited:
-                        print("Tiingo is still refusing (daily or monthly limit) - run again tomorrow to continue.")
-                        break
-                    limited = True
-                    print("    Tiingo usage limit - waiting 60 min, then trying again (Ctrl+C is safe)")
-                    time.sleep(3600)
-                    note = try_tiingo(con, t, days_of[t], run_id, fetch_tiingo)
-                    if note.startswith("LIMIT"):
-                        print("Tiingo is still refusing (daily or monthly limit) - run again tomorrow to continue.")
-                        break
-                limited = False
-                print(f"    {note}")
+            for i, t in enumerate(need_more, 1):
+                print(f"[2 {i}/{len(need_more)}] {t}")
+                note = "not fully covered by Yahoo (no backup source since Nov 2026)"
                 row = assess(con, t, days_of[t], note)
                 for sym in symbols.get(t, []):
                     if row["status"] == "OK":
                         break
-                    for src, fn in (("tiingo", fetch_tiingo), ("yahoo", fetch)):
-                        n2 = try_tiingo(con, t, days_of[t], run_id, fn, symbol=sym, source=src)
-                        print(f"    {n2}")
-                        if n2.startswith("LIMIT"):
-                            continue
-                        note = note + "; " + n2
-                        row = assess(con, t, days_of[t], note)
-                        if row["status"] == "OK":
-                            break
+                    n2 = try_symbol(con, t, days_of[t], run_id, fetch, symbol=sym)
+                    print(f"    {n2}")
+                    note = note + "; " + n2
+                    row = assess(con, t, days_of[t], note)
                 if row["status"] == "NO DATA" and row["price_first"] is not None:
                     run(con, "DELETE FROM prices_daily WHERE ticker = ?", [t])     # someone else's prices
                     run(con, "DELETE FROM corporate_actions WHERE ticker = ?", [t])

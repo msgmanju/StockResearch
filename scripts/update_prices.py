@@ -10,8 +10,10 @@ Yahoo is the main source:
                            overlap to pick up corrections.
   New split or dividend  : the whole history is downloaded again, because the
                            source re-adjusts all older prices.
-If Yahoo has no data (usually a delisted stock), Tiingo is used instead and
-that ticker stays on Tiingo (always a full download - one request).
+If Yahoo has no data (usually a delisted stock), nothing is stored (Tiingo, the old backup source,
+was removed in Nov 2026). Stocks with history = "keep" in config/price_symbols.toml (DD, XRX: Yahoo's
+older history is wrong) are never reloaded: only days after the last stored day are added, and a new
+split is reported for review instead.
 Corrections from config/price_corrections.toml (and the audit) are re-applied
 after every download.
 """
@@ -24,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.common import ROOT, START_DATE, OVERLAP_DAYS, TECH_DB, connect, run, read_tickers  # noqa: E402
 from src.schema import create_technicals  # noqa: E402
-from src.collect import yahoo_prices, tiingo_prices  # noqa: E402
+from src.collect import yahoo_prices  # noqa: E402
 from src import corrections  # noqa: E402
 
 
@@ -48,7 +50,7 @@ SYMBOLS_FILE = ROOT / "config" / "price_symbols.toml"
 
 def symbol_rules():
     """Per-stock price rules from config/price_symbols.toml:
-    try = other symbols, source = "tiingo" (always use Tiingo), first_date = drop prices before it."""
+    try = other symbols, history = "keep" (never reload; add new days only), first_date = drop prices before it."""
     import tomllib
     if not SYMBOLS_FILE.exists():
         return {}
@@ -82,32 +84,38 @@ def _store(con, ticker, source, prices, actions, replace_all):
         raise
 
 
-def update_ticker(con, ticker, run_id, fetch=yahoo_prices.fetch, fetch_tiingo=tiingo_prices.fetch):
-    last, stored_source = run(con, "SELECT max(date), any_value(source) FROM prices_daily WHERE ticker = ?",
-                              [ticker])[0]
-    source = stored_source or yahoo_prices.SOURCE
-    if symbol_rules().get(ticker, {}).get("source") == tiingo_prices.SOURCE:
-        source = tiingo_prices.SOURCE              # config/price_symbols.toml: Yahoo's history is wrong
-    mode = "backfill" if last is None else "incremental"
+def update_ticker(con, ticker, run_id, fetch=yahoo_prices.fetch, fetch_tiingo=None):
+    """fetch_tiingo: no longer used (Tiingo removed Nov 2026) - kept so older callers still work."""
+    last = run(con, "SELECT max(date) FROM prices_daily WHERE ticker = ?", [ticker])[0][0]
+    source = yahoo_prices.SOURCE
+    keep = symbol_rules().get(ticker, {}).get("history") == "keep" and last is not None
+    mode = "backfill" if last is None else ("add new days" if keep else "incremental")
     start = START_DATE if last is None else last - dt.timedelta(days=OVERLAP_DAYS)
 
     try:
-        if source == tiingo_prices.SOURCE:
-            mode, start = ("backfill" if last is None else "full reload"), START_DATE
-            prices, actions, raw_file = fetch_tiingo(ticker, start)
-        else:
-            prices, actions, raw_file = fetch(ticker, start)
-            if mode == "incremental":
-                fresh = _new_actions(con, ticker, actions)
-                if not fresh.empty:
-                    kinds = ", ".join(sorted(set(fresh["action"])))
-                    mode, start = "full reload", START_DATE
-                    print(f"  {ticker}: new {kinds} found - downloading full history again")
-                    prices, actions, raw_file = fetch(ticker, start)
-            if prices.empty and last is None:
-                print(f"  {ticker}: no Yahoo data - trying Tiingo (delisted stocks are kept there)")
-                source = tiingo_prices.SOURCE
-                prices, actions, raw_file = fetch_tiingo(ticker, START_DATE)
+        prices, actions, raw_file = fetch(ticker, start)
+        if keep:
+            # stored history stays as it is: only days after the last stored day, and actions after it
+            prices = prices[prices["date"] > last]
+            actions = actions[actions["date"] > last] if not actions.empty else actions
+            new_splits = actions[actions["action"] == "split"] if not actions.empty else actions
+            if not new_splits.empty:
+                msg = (f"new split on {', '.join(str(d) for d in new_splits['date'])} - history = 'keep', so "
+                       "nothing was stored; check it and update config/price_symbols.toml / price_corrections.toml")
+                _log(con, run_id, ticker, source, mode, start, prices, "REVIEW", msg, raw_file)
+                print(f"  {ticker}: REVIEW {msg}")
+                return "REVIEW"
+            if prices.empty:
+                _log(con, run_id, ticker, source, mode, start, prices, "OK", "no new days", raw_file)
+                print(f"  {ticker}: up to date (history kept)")
+                return "OK"
+        elif mode == "incremental":
+            fresh = _new_actions(con, ticker, actions)
+            if not fresh.empty:
+                kinds = ", ".join(sorted(set(fresh["action"])))
+                mode, start = "full reload", START_DATE
+                print(f"  {ticker}: new {kinds} found - downloading full history again")
+                prices, actions, raw_file = fetch(ticker, start)
     except Exception as e:
         _log(con, run_id, ticker, source, mode, start, [], "ERROR", f"{type(e).__name__}: {e}", None)
         print(f"  {ticker}: ERROR {type(e).__name__}: {e}")
@@ -126,7 +134,7 @@ def update_ticker(con, ticker, run_id, fetch=yahoo_prices.fetch, fetch_tiingo=ti
     return "OK"
 
 
-def main(args=None, fetch=yahoo_prices.fetch, db_path=TECH_DB, fetch_tiingo=tiingo_prices.fetch):
+def main(args=None, fetch=yahoo_prices.fetch, db_path=TECH_DB, fetch_tiingo=None):
     tickers = read_tickers(sys.argv[1:] if args is None else args)
     run_id = uuid.uuid4().hex[:8]
     print(f"Run {run_id}: {len(tickers)} ticker(s) -> {db_path}")

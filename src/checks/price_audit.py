@@ -25,7 +25,7 @@ from src.collect.second_sources import SOURCES
 from src.collect import tiingo_prices
 
 CFG = {
-    "second_sources": ["tiingo", "nasdaq"],
+    "second_sources": ["nasdaq"],                 # Tiingo removed Nov 2026
     "compare_tolerance_pct": 0.5,
     "volume_tolerance_pct": 5.0,
     "adj_close_tolerance_pct": 0.1,
@@ -146,7 +146,15 @@ def _expected_from_raw(a, symbol=None):
         raw, files = tiingo_prices.replay_raw(RAW_DIR, symbol)
         if raw is None:
             return None, 0
-        return raw.set_index("date")[["open", "high", "low", "close", "volume"]], len(files)
+        exp = raw.set_index("date")[["open", "high", "low", "close", "volume"]]
+        if getattr(a, "mixed_sources", False):          # history = "keep": newer days come from Yahoo
+            a.source = "yahoo"
+            later, n_y = _expected_from_raw(a, symbol)
+            a.source = tiingo_prices.SOURCE
+            if later is not None:
+                exp = pd.concat([exp, later[later.index > exp.index.max()]])
+                return exp, len(files) + n_y
+        return exp, len(files)
     files = sorted((RAW_DIR / "yahoo" / "prices" / symbol).glob("*.csv"))
     if not files:
         return None, 0
@@ -828,8 +836,9 @@ def audit_ticker(con, ticker, online=True, sources=None):
     con.execute(AUDIT_SCHEMA).fetchall()
     corrections.sync_manual(con)
     corrections.apply(con, ticker)
-    src_row = run(con, "SELECT any_value(source) FROM prices_daily WHERE ticker = ?", [ticker])
-    a = Audit(ticker, src_row[0][0] if src_row else None)
+    srcs = run(con, "SELECT source, count(*) FROM prices_daily WHERE ticker = ? GROUP BY 1 ORDER BY 2 DESC", [ticker])
+    a = Audit(ticker, srcs[0][0] if srcs else None)        # the source of most stored days
+    a.mixed_sources = len(srcs) > 1
     px, actions = load_prices(con, ticker), load_actions(con, ticker)
     if px.empty:
         a.add("data_present", "FAIL", 0, 1, "no prices stored for this ticker")
