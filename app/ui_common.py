@@ -7,7 +7,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import streamlit as st  # noqa: E402
-from src.common import FUND_DB, TECH_DB, DATA_DIR, connect, run  # noqa: E402
+from src.common import FUND_DB, TECH_DB, DATA_DIR, connect, run, using_motherduck  # noqa: E402
 from src.strategy import engine as en  # noqa: E402
 from src import membership as mb  # noqa: E402
 
@@ -17,7 +17,9 @@ VERSION_FILE = DATA_DIR / ".bundle_version"
 
 
 def _ensure_databases():
-    """Ensure databases exist. On Streamlit Cloud, download from GitHub Release if missing or outdated."""
+    """Ensure databases are ready: use MotherDuck when configured, otherwise local files (or Cloud fallback)."""
+    if using_motherduck(TECH_DB, read_only=True) and using_motherduck(FUND_DB, read_only=True):
+        return
     if (
         TECH_DB.exists()
         and FUND_DB.exists()
@@ -180,17 +182,17 @@ def fund():
     return _fund_base().cursor()
 
 
-@st.cache_data
+@st.cache_data(ttl=300)
 def last_session():
     return run(tech(), "SELECT max(date) FROM prices_daily WHERE ticker = 'QQQ'")[0][0]
 
 
-@st.cache_data
+@st.cache_data(ttl=300)
 def first_session():
     return run(tech(), "SELECT min(date) FROM technicals_daily WHERE low_52w IS NOT NULL")[0][0]
 
 
-@st.cache_data
+@st.cache_data(ttl=300)
 def all_tickers():
     return [r[0] for r in run(tech(), "SELECT DISTINCT ticker FROM prices_daily WHERE ticker <> 'QQQ' ORDER BY 1")]
 

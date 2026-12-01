@@ -1,4 +1,4 @@
-duckdb
+duckdb==1.5.6
 pandas
 yfinance
 requests
